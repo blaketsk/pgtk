@@ -258,7 +258,7 @@ class Pgtk::Stash
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
-      cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
+      cache(pure, key, params, result, ret, tables, marks) unless pure.match?(/(?<![a-z0-9_])now\(\)/i)
     end
     bump(pure, key) if @stash.dig(:queries, pure, key)
     ret

@@ -86,6 +86,22 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_never_caches_now
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      [
+        'SELECT NOW() AS t FROM book',
+        'SELECT NOW()::text AS t FROM book',
+        'SELECT now() AS t FROM book',
+        'SELECT CAST(NOW() AS text) AS t FROM book',
+        'SELECT NOW(), title FROM book',
+        'SELECT title FROM book WHERE NOW() = NOW()'
+      ].each do |query|
+        refute_same(stash.exec(query), stash.exec(query), "#{query.inspect} must not be cached")
+      end
+    end
+  end
+
   def test_cache_invalidation
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
