@@ -3,9 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
-require 'English'
 require 'rake'
-require 'timeout'
 require 'tmpdir'
 require 'yaml'
 require_relative '../lib/pgtk/pgsql_task'
@@ -180,34 +178,28 @@ class TestPgsqlTask < Pgtk::Test
       Rake::Task['p4'].invoke
       spawned = Integer(File.read(File.join(home, 'pid')))
       server = postmaster(home)
-      Timeout.timeout(30) { stop(home) }
+      skip('sh runs the command in its own process here, so there is no shell in between') if spawned == server
+      stop(home)
       assert_path_exists(home, 'the directory must still be there when the server is stopped')
       refute(running?(server), "the server #{server} must be stopped")
       refute(running?(spawned), "the spawned process #{spawned} must be gone too")
     end
   end
 
-  def test_exit_hook_spares_pid_without_file
+  def test_exit_hook_spares_exited_process
     task = Pgtk::PgsqlTask.new(:p5)
     task.quiet = true
-    Dir.mktmpdir do |dir|
-      pidfile = File.join(dir, 'pid')
-      other = Process.spawn('sleep', '60')
-      begin
-        task.__send__(:halt, pidfile, other, nil)
-        refute(exits?(other, 1), 'a process whose PID file is gone must get no signal')
-        File.write(pidfile, other)
-        task.__send__(:halt, pidfile, other, nil)
-        assert(exits?(other, 10), 'a process with its PID file must be stopped')
-        assert_equal(Signal.list['TERM'], $CHILD_STATUS.termsig, 'a process with its PID file must get TERM')
-      ensure
-        begin
-          Process.kill('KILL', other)
-          Process.wait(other)
-        rescue Errno::ESRCH, Errno::ECHILD
-          nil
-        end
-      end
+    sent = []
+    task.define_singleton_method(:qbash) { |cmd, **| sent << cmd }
+    task.__send__(:halt, Process.detach(Process.spawn('true')).tap(&:join), nil)
+    assert_empty(sent, 'a server that has exited must get no signal, since its PID may belong to another process')
+    alive = Process.detach(Process.spawn('sleep', '60'))
+    begin
+      task.__send__(:halt, alive, nil)
+      assert_equal(["kill -TERM #{alive.pid}"], sent, 'a server that still runs must get TERM')
+    ensure
+      signal('KILL', alive.pid) if alive.alive?
+      alive.join
     end
   end
 
@@ -215,23 +207,5 @@ class TestPgsqlTask < Pgtk::Test
 
   def postmaster(home)
     Integer(File.readlines(File.join(home, 'postmaster.pid')).first)
-  end
-
-  def running?(pid)
-    Process.kill(0, pid)
-    true
-  rescue Errno::ESRCH
-    false
-  end
-
-  # Wait up to +seconds+ for the child +pid+ to exit, and tell whether
-  # it did; its status is in $CHILD_STATUS then.
-  def exits?(pid, seconds)
-    deadline = Time.now + seconds
-    loop do
-      break true if Process.waitpid(pid, Process::WNOHANG)
-      break false if Time.now > deadline
-      sleep(0.05)
-    end
   end
 end

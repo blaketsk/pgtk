@@ -91,20 +91,39 @@ class Pgtk::Test < Minitest::Test
   # It goes to the postmaster PostgreSQL names in 'postmaster.pid', since the
   # PID in 'pid' is the 'sh' that Process.spawn puts in between whenever the
   # command line carries an escaped '-c' setting; that 'sh' ends with it.
-  # The 'pid' file goes too, so the task's exit hook, which kills only a
-  # server whose file is still there, leaves alone whatever reuses the PID.
+  # If the server is still there half a minute later, it gets KILL.
   def stop(home)
     file = File.join(home, 'pid')
     return unless File.exist?(file)
-    pid = Integer(File.read(file))
-    File.delete(file)
+    spawned = Integer(File.read(file))
     postmaster = File.join(home, 'postmaster.pid')
-    main = File.exist?(postmaster) ? Integer(File.readlines(postmaster).first) : pid
-    begin
-      Process.kill('INT', main)
-      Process.wait(pid)
-    rescue Errno::ESRCH, Errno::ECHILD
-      nil
+    main = File.exist?(postmaster) ? Integer(File.readlines(postmaster).first) : spawned
+    signal('INT', main)
+    return if gone?([main, spawned], 30)
+    signal('KILL', main)
+    gone?([main, spawned], 10)
+  end
+
+  def signal(name, pid)
+    Process.kill(name, pid)
+  rescue Errno::ESRCH
+    nil
+  end
+
+  def running?(pid)
+    Process.kill(0, pid)
+    true
+  rescue Errno::ESRCH
+    false
+  end
+
+  # Wait up to +seconds+ for all of +pids+ to exit, and tell whether they did.
+  def gone?(pids, seconds)
+    deadline = Time.now + seconds
+    loop do
+      break true if pids.none? { |pid| running?(pid) }
+      break false if Time.now > deadline
+      sleep(0.05)
     end
   end
 end
