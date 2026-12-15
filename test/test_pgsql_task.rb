@@ -3,7 +3,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'English'
 require 'rake'
+require 'timeout'
 require 'tmpdir'
 require 'yaml'
 require_relative '../lib/pgtk/pgsql_task'
@@ -148,6 +150,87 @@ class TestPgsqlTask < Pgtk::Test
           ).strip}"
         )
       )
+    end
+  end
+
+  def test_fake_config_stops_server_before_removing_its_directory
+    pid = nil
+    fake_config do |f|
+      home = File.join(File.dirname(f), 'pgsql')
+      skip('PostgreSQL runs in Docker here') unless File.exist?(File.join(home, 'pid'))
+      pid = postmaster(home)
+      assert(running?(pid), "the server #{pid} must be up inside the block")
+    end
+    refute(running?(pid), "the server #{pid} must be stopped before its directory is removed")
+  end
+
+  def test_stops_configured_server_whose_spawned_pid_is_a_shell
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'pgsql')
+      Pgtk::PgsqlTask.new(:p4) do |t|
+        t.dir = home
+        t.user = 'hello'
+        t.password = 'the password'
+        t.dbname = 'test'
+        t.yaml = File.join(dir, 'cfg.yml')
+        t.quiet = true
+        t.docker = :never
+        t.config = { log_min_messages: 'warning' }
+      end
+      Rake::Task['p4'].invoke
+      spawned = Integer(File.read(File.join(home, 'pid')))
+      server = postmaster(home)
+      Timeout.timeout(30) { stop(home) }
+      assert_path_exists(home, 'the directory must still be there when the server is stopped')
+      refute(running?(server), "the server #{server} must be stopped")
+      refute(running?(spawned), "the spawned process #{spawned} must be gone too")
+    end
+  end
+
+  def test_exit_hook_sends_no_signal_once_pid_file_is_gone
+    task = Pgtk::PgsqlTask.new(:p5)
+    task.quiet = true
+    Dir.mktmpdir do |dir|
+      pidfile = File.join(dir, 'pid')
+      other = Process.spawn('sleep', '60')
+      begin
+        task.send(:halt, pidfile, other, nil)
+        assert_nil(finished(other, 1), 'a process whose PID file is gone must get no signal')
+        File.write(pidfile, other)
+        task.send(:halt, pidfile, other, nil)
+        assert_equal(Signal.list['TERM'], finished(other, 10)&.termsig, 'a process with its PID file must get TERM')
+      ensure
+        begin
+          Process.kill('KILL', other)
+          Process.wait(other)
+        rescue Errno::ESRCH, Errno::ECHILD
+          nil
+        end
+      end
+    end
+  end
+
+  private
+
+  def postmaster(home)
+    Integer(File.readlines(File.join(home, 'postmaster.pid')).first)
+  end
+
+  def running?(pid)
+    Process.kill(0, pid)
+    true
+  rescue Errno::ESRCH
+    false
+  end
+
+  # The status of the child +pid+ once it has exited, or nil if it is
+  # still running after +seconds+.
+  def finished(pid, seconds)
+    deadline = Time.now + seconds
+    loop do
+      return $CHILD_STATUS if Process.waitpid(pid, Process::WNOHANG)
+      return nil if Time.now > deadline
+      sleep(0.05)
     end
   end
 end

@@ -185,12 +185,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     pid = Process.spawn(cmd, $stdout => File.join(home, 'stdout.txt'), $stderr => File.join(home, 'stderr.txt'))
     pidfile = File.join(home, 'pid')
     File.write(pidfile, pid)
-    at_exit do
-      if File.exist?(pidfile)
-        qbash("kill -TERM #{Shellwords.escape(pid)}", stdout:)
-        puts("PostgreSQL killed in PID #{pid}") unless @quiet
-      end
-    end
+    at_exit { halt(pidfile, pid, stdout) }
     begin
       WaitUtil.wait_for_condition('PG in local', timeout_sec: 10, delay_sec: 0.1) do
         PG.connect(
@@ -215,5 +210,14 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       stdout:
     )
     pid
+  end
+
+  # Stop the server that runs in +pid+, unless +pidfile+ is gone, which
+  # means that it has been stopped already and that its PID may belong
+  # to another process by now.
+  def halt(pidfile, pid, stdout)
+    return unless File.exist?(pidfile)
+    qbash("kill -TERM #{Shellwords.escape(pid)}", stdout:)
+    puts("PostgreSQL killed in PID #{pid}") unless @quiet
   end
 end
