@@ -153,7 +153,7 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
-  def test_fake_config_stops_server_before_removing_its_directory
+  def test_stops_server_before_cleanup
     pid = nil
     fake_config do |f|
       home = File.join(File.dirname(f), 'pgsql')
@@ -164,7 +164,7 @@ class TestPgsqlTask < Pgtk::Test
     refute(running?(pid), "the server #{pid} must be stopped before its directory is removed")
   end
 
-  def test_stops_configured_server_whose_spawned_pid_is_a_shell
+  def test_stops_server_spawned_through_shell
     Dir.mktmpdir do |dir|
       home = File.join(dir, 'pgsql')
       Pgtk::PgsqlTask.new(:p4) do |t|
@@ -187,18 +187,19 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
-  def test_exit_hook_sends_no_signal_once_pid_file_is_gone
+  def test_exit_hook_spares_pid_without_file
     task = Pgtk::PgsqlTask.new(:p5)
     task.quiet = true
     Dir.mktmpdir do |dir|
       pidfile = File.join(dir, 'pid')
       other = Process.spawn('sleep', '60')
       begin
-        task.send(:halt, pidfile, other, nil)
-        assert_nil(finished(other, 1), 'a process whose PID file is gone must get no signal')
+        task.__send__(:halt, pidfile, other, nil)
+        refute(exits?(other, 1), 'a process whose PID file is gone must get no signal')
         File.write(pidfile, other)
-        task.send(:halt, pidfile, other, nil)
-        assert_equal(Signal.list['TERM'], finished(other, 10)&.termsig, 'a process with its PID file must get TERM')
+        task.__send__(:halt, pidfile, other, nil)
+        assert(exits?(other, 10), 'a process with its PID file must be stopped')
+        assert_equal(Signal.list['TERM'], $CHILD_STATUS.termsig, 'a process with its PID file must get TERM')
       ensure
         begin
           Process.kill('KILL', other)
@@ -223,13 +224,13 @@ class TestPgsqlTask < Pgtk::Test
     false
   end
 
-  # The status of the child +pid+ once it has exited, or nil if it is
-  # still running after +seconds+.
-  def finished(pid, seconds)
+  # Wait up to +seconds+ for the child +pid+ to exit, and tell whether
+  # it did; its status is in $CHILD_STATUS then.
+  def exits?(pid, seconds)
     deadline = Time.now + seconds
     loop do
-      return $CHILD_STATUS if Process.waitpid(pid, Process::WNOHANG)
-      return nil if Time.now > deadline
+      break true if Process.waitpid(pid, Process::WNOHANG)
+      break false if Time.now > deadline
       sleep(0.05)
     end
   end
