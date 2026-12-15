@@ -106,14 +106,16 @@ class Pgtk::Test < Minitest::Test
 
   def signal(name, pid)
     Process.kill(name, pid)
-  rescue Errno::ESRCH
+  rescue Errno::ESRCH, Errno::EPERM
     nil
   end
 
+  # Whether +pid+ is one of our processes that still runs; another user's
+  # process that has taken over the number doesn't count.
   def running?(pid)
     Process.kill(0, pid)
     true
-  rescue Errno::ESRCH
+  rescue Errno::ESRCH, Errno::EPERM
     false
   end
 

@@ -213,10 +213,11 @@ class Pgtk::PgsqlTask < Rake::TaskLib
   end
 
   # Stop the server that +waiter+ watches, unless it has exited already,
-  # since its PID may belong to another process by then.
+  # since its PID may belong to another process by then. It may still exit
+  # right before the signal, which is no failure.
   def halt(waiter, stdout)
     return unless waiter.alive?
-    qbash("kill -TERM #{Shellwords.escape(waiter.pid)}", stdout:)
+    qbash("kill -TERM #{Shellwords.escape(waiter.pid)}", stdout:, accept: nil)
     puts("PostgreSQL killed in PID #{waiter.pid}") unless @quiet
   end
 end
